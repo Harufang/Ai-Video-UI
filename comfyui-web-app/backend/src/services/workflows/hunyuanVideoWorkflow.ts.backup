@@ -1,0 +1,219 @@
+/**
+ * HunyuanVideo Workflow Generator - KIJAI WRAPPER VERSION
+ * Uses Kijai's ComfyUI-HunyuanVideoWrapper custom nodes
+ * Source: https://github.com/kijai/ComfyUI-HunyuanVideoWrapper
+ * 
+ * ULTRA-FAST VAE OPTIMIZATION (adapted from WAN workflow)
+ */
+
+import { VideoGenerationRequest } from '../../../../shared/types/api';
+
+/**
+ * Calculate adaptive VAE tiling for optimal speed vs quality
+ * ULTRA-FAST settings optimized for RTX 3090 24GB VRAM
+ */
+function getAdaptiveVAETiling(
+    frames: number,
+    width: number,
+    height: number
+): {
+    spatial_tile_sample_min_size: number;
+    temporal_tiling_sample_size: number;
+} {
+    const pixelCount = width * height;
+    
+    // 🚀 ULTRA-FAST: Maximum spatial tile sizes
+    let spatial_tile_sample_min_size: number;
+    
+    if (pixelCount > 1228800) {  // 1280x960+ (high res)
+        spatial_tile_sample_min_size = 256;  // Larger tiles for speed
+    } else if (pixelCount > 921600) {  // 960x960+
+        spatial_tile_sample_min_size = 320;
+    } else if (pixelCount > 614400) {  // 640x960+
+        spatial_tile_sample_min_size = 384;
+    } else {
+        spatial_tile_sample_min_size = 512;  // Maximum for low res
+    }
+    
+    // 🚀 ULTRA-FAST: Temporal batching (Kijai uses fixed 64 as optimal)
+    const temporal_tiling_sample_size = 64;  // Model default, any other value causes stutter
+    
+    return {
+        spatial_tile_sample_min_size,
+        temporal_tiling_sample_size
+    };
+}
+
+export function createHunyuanVideoWorkflow(params: VideoGenerationRequest, clientId: string) {
+    console.log('[HunyuanVideo-Kijai] ========================================');
+    console.log('[HunyuanVideo-Kijai] Creating ULTRA-FAST Kijai Wrapper workflow');
+    console.log(`[HunyuanVideo-Kijai] Mode: ${params.image_path ? 'IMAGE2VIDEO (I2V)' : 'TEXT2VIDEO (T2V)'}`);
+    console.log('[HunyuanVideo-Kijai] ========================================');
+    console.log(`[HunyuanVideo-Kijai] Model: ${params.model}`);
+    console.log(`[HunyuanVideo-Kijai] Resolution: ${params.width}x${params.height}`);
+    console.log(`[HunyuanVideo-Kijai] Frames: ${params.frames}`);
+    console.log(`[HunyuanVideo-Kijai] Steps: ${params.steps}`);
+    console.log(`[HunyuanVideo-Kijai] Guidance (cfg_scale): ${params.cfg_scale}`);
+    console.log(`[HunyuanVideo-Kijai] Seed: ${params.seed || "random"}`);
+    if (params.image_path) {
+        console.log(`[HunyuanVideo-Kijai] Input Image: ${params.image_path}`);
+    }
+    console.log('[HunyuanVideo-Kijai] Using FP8 quantization + offload for 24GB VRAM');
+    
+    // Memory estimation
+    const pixelCount = params.width * params.height * params.frames;
+    const estimatedGBRequired = (pixelCount * 4) / (1024 * 1024 * 1024) * 2.0;
+    console.log(`[HunyuanVideo-Kijai] ⚠️  Memory Estimate: ~${estimatedGBRequired.toFixed(1)} GB VRAM required`);
+    
+    // HUNYUANVIDEO CONTEXT WINDOW LIMIT: 161 frames
+    if (params.frames > 161) {
+        console.log('[HunyuanVideo-Kijai] 🔴🔴🔴 CRITICAL: Frame count > 161 EXCEEDS CONTEXT WINDOW! 🔴🔴🔴');
+        console.log('[HunyuanVideo-Kijai] ⚠️  Beyond 161 frames, content will LOOP/REPEAT!');
+        console.log(`[HunyuanVideo-Kijai] 💡 SOLUTION: Reduce to ≤161 frames (e.g., ${Math.floor(161 / params.fps)}s at ${params.fps} FPS)`);
+    } else if (params.frames > 129) {
+        console.log('[HunyuanVideo-Kijai] ⚠️  WARNING: Frame count > 129 (official tested limit)');
+        console.log('[HunyuanVideo-Kijai] 💡 Extended limit: 161 frames, but best quality at ≤129 frames');
+    }
+    
+    // Calculate ULTRA-FAST VAE tiling
+    const vaeTiling = getAdaptiveVAETiling(params.frames, params.width, params.height);
+    console.log(`[HunyuanVideo-Kijai] 🚀 ULTRA-FAST VAE: spatial_tile=${vaeTiling.spatial_tile_sample_min_size}px, temporal=${vaeTiling.temporal_tiling_sample_size} frames`);
+    console.log('[HunyuanVideo-Kijai] ========================================');
+
+    // KIJAI WORKFLOW STRUCTURE - Using Kijai HunyuanVideo Wrapper nodes
+    const workflow: any = {
+        // Node 1: HyVideoModelLoader (Kijai's model loader for HunyuanVideo UNET)
+        // OPTIMIZED: Use fp8 quantization and offload to reduce VRAM usage
+        "1": {
+            "inputs": {
+                "model": params.model,
+                "base_precision": "bf16",
+                "quantization": "fp8_e4m3fn",  // Enable FP8 quantization to save VRAM
+                "load_device": "offload_device",  // Start offloaded, load on-demand
+                // Use provided attention_mode if set, otherwise let runtime choose ('auto')
+                "attention_mode": params.attention_mode || "auto",
+                "upcast_rope": true
+            },
+            "class_type": "HyVideoModelLoader"
+        },
+        
+        // Node 2: DownloadAndLoadHyVideoTextEncoder (Kijai's text encoder)
+        "2": {
+            "inputs": {
+                "llm_model": params.llm_model || "Kijai/llava-llama-3-8b-text-encoder-tokenizer",
+                "clip_model": "disabled",
+                "precision": "bf16",
+                "apply_final_norm": false,
+                "hidden_state_skip_layer": 2,
+                "quantization": "disabled",
+                "load_device": "offload_device"
+            },
+            "class_type": "DownloadAndLoadHyVideoTextEncoder"
+        },
+        
+        // Node 3: HyVideoTextEncode (Text encoding with prompt)
+        "3": {
+            "inputs": {
+                "prompt": params.prompt,
+                "text_encoders": ["2", 0]
+            },
+            "class_type": "HyVideoTextEncode"
+        },
+        
+        // Node 4: HyVideoVAELoader (VAE loader) - FIXED: correct filename
+        "4": {
+            "inputs": {
+                "model_name": params.vae_name || "hunyuanVideoSafetensors_comfyVAEBF16.safetensors",
+                "precision": "bf16"
+            },
+            "class_type": "HyVideoVAELoader"
+        }
+    };
+
+    // Add LoadImage node if image_path is provided (for I2V)
+    if (params.image_path) {
+        workflow["5"] = {
+            "inputs": {
+                "image": params.image_path,  // Path to uploaded image
+                "upload": "image"
+            },
+            "class_type": "LoadImage"
+        };
+        
+        console.log('[HunyuanVideo-Kijai] 🖼️ Image conditioning enabled (I2V mode)');
+    }
+
+    // Node 6: HyVideoSampler (Kijai's sampler)
+    const samplerInputs: any = {
+        "model": ["1", 0],
+        "hyvid_embeds": ["3", 0],
+        "width": params.width,
+        "height": params.height,
+        "num_frames": params.frames,
+        "steps": params.steps,
+        "embedded_guidance_scale": params.cfg_scale,
+        "flow_shift": 9.0,
+        "seed": params.seed || Math.floor(Math.random() * 10000000000),
+        "force_offload": true,
+        "scheduler": "FlowMatchDiscreteScheduler",
+        "denoise_strength": 1.0
+    };
+
+    // Add image conditioning if image is loaded
+    if (params.image_path) {
+        samplerInputs["image_cond_latents"] = ["5", 0];  // Connect loaded image to sampler
+        console.log('[HunyuanVideo-Kijai] 🖼️ Image connected to sampler for conditioning');
+    }
+
+    workflow["6"] = {
+        "inputs": samplerInputs,
+        "class_type": "HyVideoSampler"
+    };
+    
+    // Continue with remaining nodes
+    workflow["90"] = {
+        "inputs": {
+            "latent": ["6", 0]
+        },
+        "class_type": "UnloadModelsBeforeVAE"
+    };
+    
+    workflow["7"] = {
+        "inputs": {
+            "vae": ["4", 0],
+            "samples": ["90", 0],
+            "enable_vae_tiling": true,
+            "temporal_tiling_sample_size": vaeTiling.temporal_tiling_sample_size,
+            "spatial_tile_sample_min_size": vaeTiling.spatial_tile_sample_min_size,
+            "auto_tile_size": false,
+            "skip_latents": 0,
+            "balance_brightness": false
+        },
+        "class_type": "HyVideoDecode"
+    };
+    
+    workflow["8"] = {
+        "inputs": {
+            "images": ["7", 0],
+            "fps": params.fps
+        },
+        "class_type": "CreateVideo"
+    };
+    
+    workflow["9"] = {
+        "inputs": {
+            "video": ["8", 0],
+            "filename_prefix": "video/HunyuanVideo",
+            "format": "auto",
+            "codec": "auto"
+        },
+        "class_type": "SaveVideo"
+    };
+
+    console.log('[HunyuanVideo-Kijai] Kijai workflow structure created successfully');
+
+    return {
+        prompt: workflow,
+        client_id: clientId
+    };
+}

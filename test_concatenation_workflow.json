@@ -1,0 +1,113 @@
+{
+  "1": {
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "VAE Loader"
+    }
+  },
+  "10": {
+    "inputs": {
+      "latent": "chunk_1_00002_.latent"
+    },
+    "class_type": "LoadLatent",
+    "_meta": {
+      "title": "Load Latent Chunk 0"
+    }
+  },
+  "11": {
+    "inputs": {
+      "latent": "chunk_2_00001_.latent"
+    },
+    "class_type": "LoadLatent",
+    "_meta": {
+      "title": "Load Latent Chunk 1"
+    }
+  },
+  "12": {
+    "inputs": {
+      "latent": "chunk_3_00001_.latent"
+    },
+    "class_type": "LoadLatent",
+    "_meta": {
+      "title": "Load Latent Chunk 2"
+    }
+  },
+  "13": {
+    "inputs": {
+      "samples1": [
+        "10",
+        0
+      ],
+      "samples2": [
+        "11",
+        0
+      ],
+      "dim": "t"
+    },
+    "class_type": "LatentConcat",
+    "_meta": {
+      "title": "Concatenate Chunk 1 (Temporal)"
+    }
+  },
+  "14": {
+    "inputs": {
+      "samples1": [
+        "13",
+        0
+      ],
+      "samples2": [
+        "12",
+        0
+      ],
+      "dim": "t"
+    },
+    "class_type": "LatentConcat",
+    "_meta": {
+      "title": "Concatenate Chunk 2 (Temporal)"
+    }
+  },
+  "15": {
+    "inputs": {
+      "samples": [
+        "14",
+        0
+      ],
+      "vae": [
+        "1",
+        0
+      ],
+      "tile_size": 128,
+      "overlap": 16,
+      "temporal_size": 8,
+      "temporal_overlap": 4
+    },
+    "class_type": "VAEDecodeTiled",
+    "_meta": {
+      "title": "VAE Decode Tiled"
+    }
+  },
+  "16": {
+    "inputs": {
+      "images": [
+        "15",
+        0
+      ],
+      "frame_rate": 16,
+      "loop_count": 0,
+      "filename_prefix": "concatenated_test",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 19,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    },
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Concatenated Video"
+    }
+  }
+}
